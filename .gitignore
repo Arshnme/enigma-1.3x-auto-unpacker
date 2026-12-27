@@ -1,0 +1,15 @@
+# generated outputs and caches
+out/
+__pycache__/
+*.py[cod]
+*.log
+
+# local virtual environments
+.venv/
+venv/
+
+# OS/editor noise
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
