@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import struct
 import time
 
 from unicorn import UC_ARCH_X86, UC_MODE_32, UC_PROT_ALL, Uc
@@ -101,6 +102,9 @@ def main() -> int:
         result = extract_payload(buf, layout)
     except StubError as exc:
         print(f"[UNSUPPORTED] {exc}")
+        return 2
+    except (ValueError, struct.error, IndexError) as exc:
+        print(f"[UNSUPPORTED] invalid or unreadable PE file: {exc}")
         return 2
     return 0 if verify_bytes(buf, layout, result) else 1
 

@@ -459,9 +459,12 @@ Unicorn replay:
 VERDICT: Unicorn ground truth == Python static extractor
 ```
 
-The auto-unpacker was also run on a renamed copy with a modified DOS stub; it still
-discovered the layout and produced identical hashes, confirming there is no build-name
-or input-hash lock.
+The auto-unpacker was also run on a test matrix of copies with changed DOS stub bytes,
+PE timestamp, section names, appended overlay data, renamed paths containing spaces,
+and `ENIGMA_TARGET`; every valid variant discovered the layout and produced identical
+payload hashes. A different protector, a non-PE file, a truncated file, and an empty
+file all exited cleanly with `[UNSUPPORTED]` (exit code 2). This confirms there is no
+build-name or input-hash lock and that invalid inputs fail safely.
 
 ---
 

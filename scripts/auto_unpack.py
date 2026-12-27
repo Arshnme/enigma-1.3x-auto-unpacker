@@ -18,6 +18,7 @@ What it does not do:
 from __future__ import annotations
 
 import argparse
+import struct
 from pathlib import Path
 
 from common import DEFAULT_OUT_DIR, resolve_target
@@ -55,6 +56,9 @@ def main() -> int:
         print("Use the manual workflow in how-to-unpack-enigma.md for other "
               "Enigma versions/templates.")
         return 2
+    except (ValueError, struct.error, IndexError) as exc:
+        print(f"\n[UNSUPPORTED] invalid or unreadable PE file: {exc}")
+        return 2
 
     print("\nDiscovered stub layout:")
     for line in describe_layout(layout):
@@ -62,7 +66,7 @@ def main() -> int:
 
     try:
         result = extract_payload(buf, layout)
-    except (StubError, ValueError, IndexError) as exc:
+    except (StubError, ValueError, IndexError, struct.error) as exc:
         print(f"\n[FAIL] static extraction failed: {exc}")
         return 1
 

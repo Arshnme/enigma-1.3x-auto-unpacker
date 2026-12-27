@@ -81,7 +81,7 @@ def find_bootstraps(data: bytes | bytearray, start: int, end: int,
         length = u32(m.group("len"), 0)
         if back_rel >= 0 or length < 0x40 or length > 0x100000:
             continue
-        if not (region_rva <= code_start <= region_rva + 8):
+        if not (region_rva <= code_start <= region_rva + 16):
             continue
         if region_rva + length > len(data):
             continue
@@ -118,57 +118,78 @@ def discover_layout(buf: bytes | bytearray) -> dict:
             f"(EP RVA {ep:#x}). This may be a different protector version, a "
             "different stub template, or not an Enigma-packed file."
         )
-    stage1 = pre[0]
 
-    view1 = bytearray(img)
-    _xor_region(view1, stage1["region_rva"], stage1["length"], stage1["key"])
-
-    blob_hits = list(BLOB_SETUP_RE.finditer(
-        bytes(view1), stage1["region_rva"], stage1["region_rva"] + stage1["length"]))
-    blob = None
-    for m in blob_hits:
-        cand = {
-            "blob_length": u32(m.group("len"), 0),
-            "blob_rva": u32(m.group("rva"), 0),
-            "blob_key": u32(m.group("key"), 0),
-        }
-        if (cand["blob_length"] >= 0x100 and
-                cand["blob_rva"] + cand["blob_length"] <= len(img) and
-                cand["blob_key"] != 0):
-            blob = cand
-            break
-    if blob is None:
-        raise StubError("stage-2 code decrypted, but the BLOB setup pattern "
-                        "(length / RVA / dword XOR key) was not found")
-
-    dest_hits = list(DEST_SECTION_RE.finditer(
-        bytes(view1), stage1["region_rva"], stage1["region_rva"] + stage1["length"]))
+    # A signature hit can theoretically occur inside data, so try every
+    # bootstrap candidate until the complete downstream chain is consistent.
+    stage1 = blob = None
     dest_index = dest_rva = None
-    for m in dest_hits:
-        idx = u32(m.group("idx"), 0)
-        if idx < len(sections):
-            dest_index = idx
-            dest_rva = sections[idx]["va"]
+    view1 = None
+    s3_candidates: list[dict] = []
+    last_reason = "downstream patterns not found"
+    for cand1 in pre:
+        try1 = bytearray(img)
+        _xor_region(try1, cand1["region_rva"], cand1["length"], cand1["key"])
+        region = bytes(try1[cand1["region_rva"]:
+                             cand1["region_rva"] + cand1["length"]])
+
+        blob_try = None
+        for m in BLOB_SETUP_RE.finditer(region):
+            cand = {
+                "blob_length": u32(m.group("len"), 0),
+                "blob_rva": u32(m.group("rva"), 0),
+                "blob_key": u32(m.group("key"), 0),
+            }
+            if (cand["blob_length"] >= 0x100 and
+                    cand["blob_rva"] + cand["blob_length"] <= len(img) and
+                    cand["blob_key"] != 0):
+                blob_try = cand
+                break
+        if blob_try is None:
+            last_reason = ("stage-2 code decrypted, but the BLOB setup pattern "
+                           "(length / RVA / dword XOR key) was not found")
+            continue
+
+        dest_index_try = dest_rva_try = None
+        for m in DEST_SECTION_RE.finditer(region):
+            idx = u32(m.group("idx"), 0)
+            if idx < len(sections) and sections[idx]["va"]:
+                dest_index_try = idx
+                dest_rva_try = sections[idx]["va"]
+                break
+        if dest_index_try is None:
+            last_reason = ("could not identify the payload destination section "
+                           "(section index pattern not found)")
+            continue
+
+        s3_try = find_bootstraps(
+            try1, cand1["region_rva"], cand1["region_rva"] + cand1["length"], ep)
+        if not s3_try:
+            last_reason = ("stage-2 code decrypted, but the stage-3 bootstrap "
+                           "pattern was not found")
+            continue
+
+        stage1, blob = cand1, blob_try
+        dest_index, dest_rva = dest_index_try, dest_rva_try
+        view1, s3_candidates = try1, s3_try
+        break
+
+    if stage1 is None or blob is None or view1 is None:
+        raise StubError("bootstrap found, but the rest of the stub chain did not "
+                        f"match: {last_reason}")
+
+    stage3 = stage4 = None
+    view3 = None
+    for cand3 in s3_candidates:
+        try3 = bytearray(view1)
+        _xor_region(try3, cand3["region_rva"], cand3["length"], cand3["key"])
+        s4_try = find_bootstraps(
+            try3, cand3["region_rva"], cand3["region_rva"] + cand3["length"], ep)
+        if s4_try:
+            stage3, stage4, view3 = cand3, s4_try[0], try3
             break
-    if dest_index is None or not dest_rva:
-        raise StubError("could not identify the payload destination section "
-                        "(section index pattern not found)")
-
-    s3_candidates = find_bootstraps(
-        view1, stage1["region_rva"], stage1["region_rva"] + stage1["length"], ep)
-    if not s3_candidates:
-        raise StubError("stage-2 code decrypted, but the stage-3 bootstrap "
-                        "pattern was not found")
-    stage3 = s3_candidates[0]
-
-    view3 = bytearray(view1)
-    _xor_region(view3, stage3["region_rva"], stage3["length"], stage3["key"])
-    s4_candidates = find_bootstraps(
-        view3, stage3["region_rva"], stage3["region_rva"] + stage3["length"], ep)
-    if not s4_candidates:
+    if stage3 is None or stage4 is None:
         raise StubError("stage-3 block decrypted, but the stage-4 bootstrap "
                         "pattern was not found")
-    stage4 = s4_candidates[0]
 
     return {
         "outer_image_base": info["image_base"],
